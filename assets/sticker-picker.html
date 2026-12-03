@@ -1,0 +1,241 @@
+<div id="__PICKER_ROOT__" aria-label="微信表情配套素材选图">
+  <h2>选择配套原图</h2>
+  <div class="viz-row picker-roles" data-roles role="group" aria-label="素材用途"></div>
+  <div class="picker-heading">
+    <h3 data-heading></h3>
+    <span class="text-small text-muted" data-spec></span>
+  </div>
+  <div class="viz-grid" data-candidates role="group" aria-label="原图缩略图"></div>
+  <label class="form-label picker-notes">
+    <span data-note-label>处理要求（可选）</span>
+    <input class="form-control" data-note type="text" maxlength="240" placeholder="例如保留原字、只取猫头">
+  </label>
+  <div class="viz-row picker-actions">
+    <span data-progress aria-live="polite"></span>
+    <button type="button" class="btn btn-primary" data-submit disabled>确认选图</button>
+  </div>
+  <p data-feedback aria-live="polite" hidden></p>
+  <label class="form-label picker-notes" data-fallback hidden>
+    <span>复制这段选图结果到聊天</span>
+    <textarea class="form-control" data-copy readonly rows="5"></textarea>
+  </label>
+  <script type="application/json" data-config>__PICKER_DATA__</script>
+</div>
+<style>
+#__PICKER_ROOT__ .picker-roles,
+#__PICKER_ROOT__ .picker-notes,
+#__PICKER_ROOT__ .picker-actions {
+  margin-block-start: var(--font-size-base, 14px);
+}
+#__PICKER_ROOT__ .picker-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: calc(var(--font-size-base, 14px) * .5);
+  margin-block: var(--font-size-base, 14px) calc(var(--font-size-base, 14px) * .5);
+}
+#__PICKER_ROOT__ .picker-thumb {
+  display: grid;
+  width: 100%;
+  min-width: 0;
+  gap: calc(var(--font-size-base, 14px) * .4);
+}
+#__PICKER_ROOT__ .picker-thumb img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: contain;
+}
+#__PICKER_ROOT__ .picker-filename {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#__PICKER_ROOT__ .picker-actions {
+  justify-content: space-between;
+}
+#__PICKER_ROOT__ [data-feedback] {
+  margin-block-start: calc(var(--font-size-base, 14px) * .5);
+}
+#__PICKER_ROOT__ [hidden] {
+  display: none;
+}
+</style>
+<script>
+(() => {
+  const root = document.getElementById("__PICKER_ROOT__");
+  const find = (name) => root.querySelector("[data-" + name + "]");
+  const {source, roles, images} = JSON.parse(find("config").textContent);
+  const byRole = new Map(roles.map((role) => [role.key, role]));
+  const byId = new Map(images.map((image) => [image.id, image]));
+  const choices = new Map();
+  const notes = new Map();
+  const roleButtons = new Map();
+  const imageButtons = new Map();
+  let active = roles[0].key;
+  let sending = false;
+
+  const heading = find("heading");
+  const spec = find("spec");
+  const note = find("note");
+  const submit = find("submit");
+  const feedback = find("feedback");
+  const fallback = find("fallback");
+
+  function refresh() {
+    for (const role of roles) {
+      const button = roleButtons.get(role.key);
+      const selected = byId.get(choices.get(role.key));
+      button.textContent = role.label + (selected ? " · " + selected.name : "");
+      button.setAttribute("aria-pressed", String(role.key === active));
+    }
+    const role = byRole.get(active);
+    heading.textContent = role.label + "原图";
+    spec.textContent = role.spec;
+    find("note-label").textContent = role.label + "处理要求（可选）";
+    note.value = notes.get(active) || "";
+    for (const [id, button] of imageButtons) {
+      button.setAttribute("aria-pressed", String(choices.get(active) === id));
+    }
+    find("progress").textContent = "已选 " + choices.size + " / " + roles.length + " 项";
+    submit.disabled = sending || choices.size !== roles.length;
+  }
+
+  function save() {
+    const host = window.openai;
+    if (typeof host?.setWidgetState !== "function") return;
+    const modelContent = Object.fromEntries(
+      roles.filter((role) => choices.has(role.key)).map(
+        (role) => [role.label, byId.get(choices.get(role.key)).name]
+      )
+    );
+    const privateContent = {
+      picker: root.id,
+      active,
+      choices: Object.fromEntries(choices),
+      notes: Object.fromEntries(notes)
+    };
+    Promise.resolve(host.setWidgetState({modelContent, privateContent})).catch(() => {});
+  }
+
+  function restore(widgetState) {
+    const saved = widgetState?.privateContent;
+    if (saved?.picker !== root.id) return;
+    choices.clear();
+    notes.clear();
+    for (const role of roles) {
+      const chosen = saved.choices?.[role.key];
+      const savedNote = saved.notes?.[role.key];
+      if (byId.has(chosen)) choices.set(role.key, chosen);
+      if (typeof savedNote === "string") notes.set(role.key, savedNote.slice(0, 240));
+    }
+    if (byRole.has(saved.active)) active = saved.active;
+  }
+
+  for (const role of roles) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "btn btn-ghost";
+    button.setAttribute("data-role", role.key);
+    button.addEventListener("click", () => {
+      active = role.key;
+      refresh();
+      save();
+    });
+    roleButtons.set(role.key, button);
+    find("roles").append(button);
+  }
+
+  for (const image of images) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "btn viz-tile";
+    button.setAttribute("data-image", image.id);
+    button.setAttribute("data-tooltip", image.name);
+    button.setAttribute("aria-label", "选用 " + image.name);
+    const tile = document.createElement("span");
+    tile.className = "picker-thumb";
+    const thumbnail = document.createElement("img");
+    thumbnail.src = image.url;
+    thumbnail.alt = "";
+    thumbnail.decoding = "async";
+    const filename = document.createElement("span");
+    filename.className = "picker-filename";
+    filename.textContent = image.name;
+    tile.append(thumbnail, filename);
+    button.append(tile);
+    button.addEventListener("click", () => {
+      choices.set(active, image.id);
+      feedback.hidden = true;
+      fallback.hidden = true;
+      refresh();
+      save();
+    });
+    imageButtons.set(image.id, button);
+    find("candidates").append(button);
+  }
+
+  note.addEventListener("input", () => {
+    notes.set(active, note.value);
+    feedback.hidden = true;
+    fallback.hidden = true;
+  });
+  note.addEventListener("change", save);
+
+  function promptForSelections() {
+    const items = roles.map((role) => {
+      const image = byId.get(choices.get(role.key));
+      const detail = (notes.get(role.key) || "").trim();
+      return role.label + "用 " + image.name + (detail ? "（" + detail + "）" : "");
+    });
+    return [
+      "用 $wechat-sticker-prep 按我确认的选图处理微信表情配套素材。",
+      "原图目录 " + source,
+      ...items,
+      "按各用途的规格和已确认要求处理，需要确认的改动先给预览。"
+    ].join("\n");
+  }
+
+  function showCopy(prompt) {
+    fallback.hidden = false;
+    const field = find("copy");
+    field.value = prompt;
+    field.focus();
+    field.select();
+  }
+
+  submit.addEventListener("click", async () => {
+    if (choices.size !== roles.length || sending) return;
+    const prompt = promptForSelections();
+    const host = window.openai;
+    if (typeof host?.sendFollowUpMessage !== "function") {
+      showCopy(prompt);
+      return;
+    }
+    sending = true;
+    feedback.hidden = true;
+    fallback.hidden = true;
+    refresh();
+    try {
+      await host.sendFollowUpMessage({prompt, title: "确认微信表情配套选图"});
+      feedback.textContent = "已发起选图确认";
+      feedback.hidden = false;
+    } catch {
+      showCopy(prompt);
+    } finally {
+      sending = false;
+      refresh();
+    }
+  });
+
+  restore(window.openai?.widgetState);
+  window.addEventListener("openai:set_globals", (event) => {
+    const widgetState = event.detail?.globals?.widgetState;
+    if (widgetState?.privateContent?.picker === root.id) {
+      restore(widgetState);
+      refresh();
+    }
+  });
+  refresh();
+})();
+</script>
