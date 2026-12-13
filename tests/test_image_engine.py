@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from random import Random
 import sys
 import tempfile
 import unittest
@@ -128,6 +129,43 @@ class ImageEngineTests(unittest.TestCase):
         render_image(source, destination, size=(240, 240), output_format="GIF")
         self.assertEqual(destination.read_bytes(), original.replace(finite, infinite))
         self.assertEqual(inspect_image(destination)["loop"], 0)
+
+    def test_gif_can_keep_finite_or_absent_loop_after_resize(self):
+        for loop in (None, 2):
+            with self.subTest(loop=loop):
+                source = self.folder / f"loop-{loop}.gif"
+                resized = self.folder / f"resized-{loop}.gif"
+                unchanged = self.folder / f"unchanged-{loop}.gif"
+                frames = [Image.new("RGB", (70, 35), color) for color in ("red", "blue")]
+                options = {} if loop is None else {"loop": loop}
+                frames[0].save(
+                    source, save_all=True, append_images=frames[1:], duration=[40, 90], **options
+                )
+
+                render_image(source, resized, size=(140, 70), output_format="GIF", preserve_gif_loop=True)
+                render_image(source, unchanged, size=(70, 35), output_format="GIF", preserve_gif_loop=True)
+                details = inspect_image(resized)
+                self.assertEqual((details["width"], details["height"]), (140, 70))
+                self.assertEqual(details["durations"], [40, 90])
+                self.assertEqual(details["loop"], loop)
+                self.assertEqual(unchanged.read_bytes(), source.read_bytes())
+
+    def test_jpeg_quality_search_can_reach_strict_banner_limit(self):
+        source = self.folder / "detailed.png"
+        default = self.folder / "default.jpg"
+        reduced = self.folder / "reduced.jpg"
+        untouched = self.folder / "untouched.jpg"
+        size = (750, 400)
+        pixels = Random(755).randbytes(size[0] * size[1])
+        Image.frombytes("L", size, pixels).convert("RGB").save(source)
+        options = dict(size=size, output_format="JPEG", max_bytes=80_000, allow_lossy=True)
+
+        render_image(source, default, **options)
+        self.assertGreater(default.stat().st_size, 80_000)
+        render_image(source, reduced, **options, jpeg_min_quality=1)
+        self.assertLessEqual(reduced.stat().st_size, 80_000)
+        render_image(reduced, untouched, **options, jpeg_min_quality=1)
+        self.assertEqual(untouched.read_bytes(), reduced.read_bytes())
 
     def test_exif_oriented_photo_is_transposed_once(self):
         source = self.folder / "oriented.jpg"

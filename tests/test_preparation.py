@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+from random import Random
 import subprocess
 import sys
 import tempfile
@@ -117,6 +118,68 @@ class PreparationTest(unittest.TestCase):
         self.assertEqual(outcome["status"], "needs_review")
         self.assertIn("MIXED_ALBUM", [issue["code"] for issue in outcome["issues"]])
         self.assertTrue(all(item["state"] == "pending" for item in outcome["assets"]))
+
+    def test_reward_and_artist_assets_build_in_partial_mode(self):
+        source = png(self.originals / "shared.png", (400, 400))
+        animated = self.originals / "reward.gif"
+        frames = [Image.new("RGB", (100, 100), color) for color in ("red", "blue")]
+        frames[0].save(animated, save_all=True, append_images=frames[1:], loop=3, duration=[90, 120])
+        result = self.build([
+            {"role": "reward_guide", "source": str(source)},
+            {"role": "reward_thanks", "source": str(animated)},
+            {"role": "artist_avatar", "source": str(source)},
+            {"role": "artist_banner", "source": str(source)},
+        ], want_zip=True, album_type="static")
+        self.assertEqual(result["status"], "ready")
+        outputs = [row["output"] for row in result["assets"]]
+        self.assertEqual([(out["file"], out["width"], out["height"], out["format"]) for out in outputs], [
+            ("reward_guide.png", 750, 560, "PNG"),
+            ("reward_thanks.gif", 750, 750, "GIF"),
+            ("artist_avatar.png", 640, 640, "PNG"),
+            ("artist_banner.png", 750, 400, "PNG"),
+        ])
+        self.assertEqual((outputs[1]["frames"], outputs[1]["durations"], outputs[1]["loop"]),
+                         (2, [90, 120], 3))
+        self.assertLessEqual(outputs[2]["bytes"], 500_000)
+        self.assertLessEqual(outputs[3]["bytes"], 80_000)
+        self.assertIsNotNone(result["archive"])
+
+    def test_artist_cap_is_strict_and_reward_threshold_is_advisory(self):
+        assets = []
+        for role, size in (("artist_avatar", (640, 640)), ("artist_banner", (750, 400)),
+                           ("reward_guide", (750, 560))):
+            source = self.originals / f"{role}.png"
+            Image.frombytes("RGB", size, Random(13).randbytes(size[0] * size[1] * 3)).save(source)
+            assets.append({"role": role, "source": str(source)})
+
+        result = self.build(assets, want_zip=True)
+        self.assertEqual(result["status"], "needs_review")
+        self.assertIsNone(result["archive"])
+        for row, cap in zip(result["assets"][:2], ("500 KB", "80 KB")):
+            self.assertIn(cap, row["reason"])
+            self.assertIsNone(row["output"])
+        reward = result["assets"][2]
+        self.assertEqual(reward["state"], "ready")
+        self.assertTrue(any("平台可能压缩" in warning for warning in reward["warnings"]))
+
+        for asset in assets[:2]:
+            asset.update(format="JPEG", allow_lossy=True)
+        compressed = self.build(assets, want_zip=True)
+        self.assertEqual(compressed["status"], "ready")
+        self.assertLessEqual(compressed["assets"][0]["output"]["bytes"], 500_000)
+        self.assertLessEqual(compressed["assets"][1]["output"]["bytes"], 80_000)
+
+    def test_artist_roles_reject_gif_and_duplicate_candidates(self):
+        source = png(self.originals / "shared.png", (400, 400))
+        result = self.build([
+            {"role": "artist_avatar", "source": str(source), "format": "GIF"},
+            {"role": "reward_thanks", "source": str(source)},
+            {"role": "reward_thanks", "source": str(source)},
+        ])
+        self.assertEqual(result["status"], "needs_review")
+        self.assertEqual([issue["code"] for issue in result["issues"]], ["MULTIPLE_CANDIDATES"])
+        self.assertIn("输出格式", result["assets"][0]["reason"])
+        self.assertTrue(all(row["output"] is None for row in result["assets"]))
 
 
     def test_approved_gif_frame_is_usable_for_icon_without_erasing_provenance(self):

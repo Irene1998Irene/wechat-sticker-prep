@@ -1,4 +1,4 @@
-"""Generate a local thumbnail picker for WeChat cover, banner, and icon sources."""
+"""Generate a local thumbnail picker for WeChat album, reward, and artist assets."""
 
 import argparse
 from base64 import b64encode
@@ -20,7 +20,12 @@ ROLES = {
     "cover": ("封面", "240 × 240 · 透明 PNG"),
     "banner": ("详情页横幅", "750 × 400 · JPG 或 PNG"),
     "icon": ("聊天页图标", "50 × 50 · 透明 PNG"),
+    "reward_guide": ("赞赏引导图", "750 × 560 · JPG 或 PNG 或 GIF · 超过 500 KB 平台会压缩"),
+    "reward_thanks": ("赞赏致谢图", "750 × 750 · JPG 或 PNG 或 GIF · 超过 500 KB 平台会压缩"),
+    "artist_avatar": ("艺术家头像", "640 × 640 · PNG 或 JPEG · ≤ 500 KB"),
+    "artist_banner": ("艺术家主页横幅", "750 × 400 · PNG 或 JPEG · ≤ 80 KB"),
 }
+DEFAULT_ROLES = ("cover", "banner", "icon")
 MAX_FRAGMENT_BYTES = 1024 * 1024
 THUMBNAIL_RENDERINGS = ((192, 88), (152, 83), (120, 77), (88, 70))
 
@@ -180,7 +185,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path, help="Original image directory.")
     parser.add_argument("--out", type=Path, required=True, help="New HTML fragment path.")
-    parser.add_argument("--roles", choices=list(ROLES), nargs="+", default=list(ROLES))
+    parser.add_argument(
+        "--roles", choices=list(ROLES), nargs="+", default=DEFAULT_ROLES,
+        help="Requested asset roles. Defaults to cover, banner, and icon.",
+    )
     parser.add_argument("--exclude", action="append", default=[], metavar="FILE",
                         help="Omit a source filename. Can be used multiple times.")
     parser.add_argument("--contact-sheet", type=Path, help="Optional new PNG contact-sheet path.")

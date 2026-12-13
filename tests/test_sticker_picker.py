@@ -81,6 +81,37 @@ class StickerPickerTests(unittest.TestCase):
             self.assertEqual(image.format, "PNG")
             self.assertGreater(image.width, 52)
 
+    def test_picker_offers_reward_and_artist_roles_only_when_requested(self):
+        Image.new("RGB", (180, 160), "orange").save(self.source / "原稿.jpg")
+        original_roles = ["cover", "banner", "icon"]
+        new_roles = {
+            "reward_guide": ("赞赏引导图", "750 × 560", "JPG 或 PNG 或 GIF", "超过 500 KB 平台会压缩"),
+            "reward_thanks": ("赞赏致谢图", "750 × 750", "JPG 或 PNG 或 GIF", "超过 500 KB 平台会压缩"),
+            "artist_avatar": ("艺术家头像", "640 × 640", "PNG 或 JPEG", "≤ 500 KB"),
+            "artist_banner": ("艺术家主页横幅", "750 × 400", "PNG 或 JPEG", "≤ 80 KB"),
+        }
+        for name, options, expected_keys in (
+            ("default.html", [], original_roles),
+            ("new.html", ["--roles", *new_roles], list(new_roles)),
+        ):
+            with self.subTest(output=name):
+                output = self.root / name
+                result = self.call_picker("--out", output, *options)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                data_script = re.search(
+                    r'<script\b[^>]*type="application/json"[^>]*>(.*?)</script>',
+                    output.read_text(encoding="utf-8"), re.S,
+                )
+                self.assertIsNotNone(data_script, "Picker data is not embedded in a JSON script")
+                roles = json.loads(data_script.group(1))["roles"]
+                self.assertEqual([role["key"] for role in roles], expected_keys)
+                for role in roles:
+                    if role["key"] in new_roles:
+                        label, dimensions, formats, size_limit = new_roles[role["key"]]
+                        self.assertEqual(role["label"], label)
+                        for spec in (dimensions, formats, size_limit):
+                            self.assertIn(spec, role["spec"])
+
     def test_picker_does_not_overwrite_an_existing_artifact(self):
         Image.new("RGB", (20, 20), "red").save(self.source / "image.jpg")
         output = self.root / "picker.html"

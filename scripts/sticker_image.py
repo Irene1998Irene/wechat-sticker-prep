@@ -179,13 +179,13 @@ def _palette_frame(frame: Image.Image, reserve_transparency: bool) -> tuple[Imag
     return indexed, changed_colors or changed_alpha
 
 
-def _gif_bytes(frames: list[Image.Image], durations: list[int]) -> tuple[bytes, bool]:
+def _gif_bytes(frames: list[Image.Image], durations: list[int], loop: int | None) -> tuple[bytes, bool]:
     transparent = any(frame.convert("RGBA").getchannel("A").getextrema()[0] < 255 for frame in frames)
     palette_frames = [_palette_frame(frame, transparent) for frame in frames]
     first = palette_frames[0][0]
     info = {"optimize": False}
-    if len(frames) > 1:
-        info["loop"] = 0
+    if loop is not None:
+        info["loop"] = loop
     if transparent:
         info.update(background=255, transparency=255)
     header, _ = GifImagePlugin.getheader(first, info=info)
@@ -200,7 +200,6 @@ def _gif_bytes(frames: list[Image.Image], durations: list[int]) -> tuple[bytes, 
     output.write(b";")
     data = output.getvalue()
     with Image.open(BytesIO(data)) as decoded:
-        loop = 0 if len(frames) > 1 else None
         if decoded.n_frames != len(frames) or decoded.info.get("loop") != loop:
             raise ValueError("GIF frame count or loop could not be preserved")
         for index, (frame, _) in enumerate(palette_frames):
@@ -225,6 +224,7 @@ def _still_bytes(
     metadata: dict,
     max_bytes: int | None,
     allow_lossy: bool,
+    jpeg_min_quality: int,
 ) -> tuple[bytes, bool]:
     metadata = metadata.copy()
     if output_format == "PNG":
@@ -237,9 +237,15 @@ def _still_bytes(
         raise ValueError("JPEG cannot preserve transparency; use PNG or choose an opaque background")
     metadata.pop("pnginfo", None)
     rgb = image.convert("RGB")
-    for quality in (95, 90, 85, 80, 75, 70, 65, 60):
+    step = 5 if jpeg_min_quality == 60 else 1
+    for quality in range(95, jpeg_min_quality - 1, -step):
         buffer = BytesIO()
-        rgb.save(buffer, format="JPEG", quality=quality, subsampling=0, optimize=True, **metadata)
+        try:
+            rgb.save(buffer, format="JPEG", quality=quality, subsampling=0, optimize=True, **metadata)
+        except OSError:
+            # Optimized encoding can exhaust Pillow's buffer on very detailed images.
+            buffer = BytesIO()
+            rgb.save(buffer, format="JPEG", quality=quality, subsampling=0, **metadata)
         data = buffer.getvalue()
         if not allow_lossy or max_bytes is None or len(data) <= max_bytes:
             break
@@ -257,6 +263,8 @@ def render_image(
     output_format: str = "PNG",
     max_bytes: int | None = None,
     allow_lossy: bool = False,
+    preserve_gif_loop: bool = False,
+    jpeg_min_quality: int = 60,
 ) -> list[str]:
     """Write a derivative and return notes describing metadata and visual changes."""
     source, destination = Path(source), Path(destination)
@@ -269,11 +277,16 @@ def render_image(
         raise ValueError("unsupported output format")
     if not all(isinstance(value, int) and value > 0 for value in size):
         raise ValueError("output dimensions must be positive integers")
+    if not 1 <= jpeg_min_quality <= 95:
+        raise ValueError("minimum JPEG quality must be between 1 and 95")
     if background == "solid" and (color is None or not re.fullmatch(r"#[0-9a-fA-F]{6}", color)):
         raise ValueError("solid backgrounds require an explicit #RRGGBB color")
     solid_color = ImageColor.getrgb(color) if background == "solid" else None
 
     original = inspect_image(source)
+    gif_loop = original["loop"]
+    if original["animated"] and not preserve_gif_loop:
+        gif_loop = 0
     if background == "transparent" and not (original["transparent"] and original["visible"]):
         raise ValueError("the source needs an approved cutout before it can have a transparent background")
     if original["animated"] and (original["format"] != "GIF" or output_format != "GIF"):
@@ -292,7 +305,7 @@ def render_image(
             data = _optimize_png_bytes(data)
             if len(data) < original["bytes"]:
                 notes.append("已无损优化 PNG，保留原像素和附带信息")
-        if output_format == "GIF" and original["animated"] and original["loop"] != 0:
+        if output_format == "GIF" and original["loop"] != gif_loop:
             data = _gif_infinite_loop(data)
             notes.append("保留 GIF 图像数据，将循环标记设为无限播放")
         if not notes:
@@ -313,15 +326,18 @@ def render_image(
         if background == "solid":
             notes.append(f"使用指定底色 {color}")
         if output_format == "GIF":
-            data, quantized = _gif_bytes(frames, original["durations"])
+            output_loop = gif_loop if original["animated"] or preserve_gif_loop else None
+            data, quantized = _gif_bytes(frames, original["durations"], output_loop)
             if quantized:
                 notes.append("GIF 编码使用有限色板及单级透明，已保留帧数和时长")
-            if original["animated"] and original["loop"] != 0:
+            if original["loop"] != gif_loop:
                 notes.append("将 GIF 设置为无限循环")
             if max_bytes is not None and len(data) > max_bytes and len(frames) > 1:
                 notes.append("保留帧数及节奏，待确认进一步的 GIF 体积优化")
         else:
-            data, reduced_quality = _still_bytes(frames[0], output_format, metadata, max_bytes, allow_lossy)
+            data, reduced_quality = _still_bytes(
+                frames[0], output_format, metadata, max_bytes, allow_lossy, jpeg_min_quality
+            )
             if reduced_quality:
                 notes.append("按已选的有损压缩选项降低 JPEG 文件体积")
 

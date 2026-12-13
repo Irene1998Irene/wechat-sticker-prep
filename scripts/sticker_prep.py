@@ -21,7 +21,15 @@ ROLES = {
     "cover": ((240, 240), 500 * 1024, "表情封面图"),
     "icon": ((50, 50), 100 * 1024, "聊天页图标"),
     "banner": ((750, 400), 500 * 1024, "详情页横幅"),
+    "reward_guide": ((750, 560), 500 * 1024, "赞赏引导图"),
+    "reward_thanks": ((750, 750), 500 * 1024, "赞赏致谢图"),
+    "artist_avatar": ((640, 640), 500_000, "艺术家头像"),
+    "artist_banner": ((750, 400), 80_000, "艺术家主页横幅"),
 }
+ALBUM_COMPANIONS = ("cover", "icon", "banner")
+REWARD_ROLES = {"reward_guide", "reward_thanks"}
+ARTIST_ROLES = {"artist_avatar", "artist_banner"}
+ANIMATED_ROLES = {"main", *REWARD_ROLES}
 EXTENSIONS = {"PNG": "png", "JPEG": "jpg", "GIF": "gif"}
 SOURCE_EXTENSIONS = {
     ".png", ".apng", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff", ".heic", ".heif",
@@ -93,7 +101,7 @@ def load_plan(path):
         color = item.get("color")
         output_format = item.get("format")
         allow_lossy = item.get("allow_lossy", False)
-        if role not in ("main", "cover", "icon", "banner"):
+        if not isinstance(role, str) or role not in ROLES:
             raise ValueError(f"{label}的 role 不受支持。")
         if background not in ("preserve", "transparent", "solid") or fit not in ("contain", "crop"):
             raise ValueError(f"{label}的 background 或 fit 不受支持。")
@@ -124,12 +132,12 @@ def load_plan(path):
 def package_issues(plan, records):
     issues = []
     counts = Counter(item["role"] for item in plan["assets"])
-    repeated = {role for role in ("cover", "icon", "banner") if counts[role] > 1}
+    repeated = {role for role in ROLES if role != "main" and counts[role] > 1}
     for role in ROLES:
         if role in repeated:
             issues.append({"code": "MULTIPLE_CANDIDATES", "message": f"请为{ROLES[role][2]}从候选中选定一张。"})
     if plan["mode"] == "album":
-        for role in ("cover", "icon", "banner"):
+        for role in ALBUM_COMPANIONS:
             if counts[role] == 0:
                 issues.append({"code": "MISSING_ROLE", "message": f"缺少{ROLES[role][2]}。"})
         count = counts["main"]
@@ -170,9 +178,9 @@ def asset_settings(item, original, source):
     same_aspect = width * size[1] == height * size[0]
     if not source["visible"]:
         raise ValueError("素材没有可见主体，请检查原图或抠图选区。")
-    if role == "main" and original["animated"] and not source["animated"]:
+    if role in ANIMATED_ROLES and original["animated"] and not source["animated"]:
         raise ValueError("衍生图缺少原动图的动画，请选用动态衍生图。")
-    if role != "main" and source["animated"]:
+    if role not in ANIMATED_ROLES and source["animated"]:
         raise ValueError("请先从动图选定一帧作为此项的静态源图。")
     if background == "transparent" and not source["clear_background"]:
         raise ValueError("源图没有透明像素，请提供确认后的抠图版本。")
@@ -190,13 +198,18 @@ def asset_settings(item, original, source):
             output_format = "PNG"
         elif source["animated"]:
             output_format = "GIF"
-        elif source["format"] == "GIF" and role == "main" and (width, height) == size and background != "solid":
+        elif source["format"] == "GIF" and role in ANIMATED_ROLES and (width, height) == size and background != "solid":
             output_format = "GIF"
         elif source["format"] == "JPEG" and not source["transparent"] and (same_aspect or fit == "crop" or background == "solid"):
             output_format = "JPEG"
         else:
             output_format = "PNG"
-    allowed = {"PNG"} if role in ("cover", "icon") else {"PNG", "JPEG"} if role == "banner" else set(EXTENSIONS)
+    if role in ("cover", "icon"):
+        allowed = {"PNG"}
+    elif role in ANIMATED_ROLES:
+        allowed = EXTENSIONS.keys()
+    else:
+        allowed = {"PNG", "JPEG"}
     if output_format not in allowed or (source["animated"] and output_format != "GIF"):
         raise ValueError("选定用途与输出格式不匹配。")
     return output_format
@@ -226,8 +239,10 @@ def verify_asset(path, role, output_format, original_info):
     if info["animated"]:
         if info["frames"] != original_info["frames"] or info["durations"] != original_info["durations"]:
             raise ValueError("输出 GIF 的帧数或播放节奏发生变化。")
-        if info["loop"] != 0:
+        if role == "main" and info["loop"] != 0:
             raise ValueError("输出 GIF 没有设为循环播放。")
+        if role in REWARD_ROLES and info["loop"] != original_info["loop"]:
+            raise ValueError("输出 GIF 的循环设置发生变化。")
     return info
 
 
@@ -253,14 +268,18 @@ def prepare_asset(staging, item, index, records, repeated, duplicates, album_typ
         destination = staging / output
         destination.parent.mkdir(parents=True, exist_ok=True)
         size, max_bytes, _ = ROLES[role]
+        hard_limit = role in ARTIST_ROLES
         row["notes"] = render_image(
             Path(source_path), destination, size=size, background=item["background"], color=item["color"],
             fit=item["fit"], output_format=output_format, max_bytes=max_bytes, allow_lossy=item["allow_lossy"],
+            preserve_gif_loop=role in REWARD_ROLES, jpeg_min_quality=1 if hard_limit else 60,
         )
         info = verify_asset(destination, role, output_format, source["info"])
         if role == "banner" and banner_has_white_border(destination):
             row["warnings"].append("横幅边缘大部分接近白色，请查看横幅预览。")
         if info["bytes"] > max_bytes:
+            if hard_limit:
+                raise ValueError(f"文件为 {info['bytes']} 字节，超过 {max_bytes // 1000} KB 上限。请确认更小的编码版本或另选素材。")
             row["warnings"].append(f"文件大于 {max_bytes // 1024} KB，平台可能压缩。")
         row.update({"state": "ready", "output": {"file": output, "sha256": digest(destination), **info}})
     except (OSError, ValueError, SyntaxError, EOFError, Image.DecompressionBombError) as error:
@@ -324,14 +343,18 @@ def make_report(report, destination):
         lines.append("")
     for row in report["assets"]:
         source = Path(row["source"]).name
-        lines.extend([f"### {ROLES[row['role']][2]} · {source}", ""])
+        role = row["role"]
+        lines.extend([f"### {ROLES[role][2]} · {source}", ""])
         if row["edited_source"]:
             lines.append(f"- 使用确认后的素材 {Path(row['edited_source']).name}")
         if row["output"]:
             out = row["output"]
             alpha = "有透明像素" if out["transparent"] else "不透明"
-            lines.append(f"- {out['file']} · {out['width']} × {out['height']} · {out['format']} · {out['bytes'] / 1024:.1f} KB · {alpha}")
+            kb_divisor = 1000 if role in ARTIST_ROLES else 1024
+            lines.append(f"- {out['file']} · {out['width']} × {out['height']} · {out['format']} · {out['bytes'] / kb_divisor:.1f} KB · {alpha}")
             lines.extend(f"- {note}" for note in row["notes"] + row["warnings"])
+            if role in REWARD_ROLES:
+                lines.append("- 请查看成品，确认风格与专辑表情一致，内容与专辑相关。")
         else:
             lines.append(f"- 待处理。{row['reason']}")
         lines.append("")
