@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>微信表情素材工作台</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="page-header">
+    <div class="shell header-inner">
+      <div class="identity">
+        <div class="app-mark" aria-hidden="true"><span class="cat-face"><i></i></span></div>
+        <div>
+          <h1>微信表情素材工作台</h1>
+          <p>拖入照片，按用途整理并打包。</p>
+        </div>
+      </div>
+      <div class="local-status"><span aria-hidden="true"></span>本机处理</div>
+    </div>
+  </header>
+
+  <main class="shell workspace">
+    <div class="toolbar">
+      <div class="mode-control" aria-label="处理范围">
+        <button type="button" data-mode="album" aria-pressed="true">整套专辑</button>
+        <button type="button" data-mode="partial" aria-pressed="false">按需处理</button>
+      </div>
+      <p id="mode-help">需有 8–24 张主图、封面、聊天页图标和详情页横幅。</p>
+    </div>
+    <p id="notice" class="notice" role="status" hidden></p>
+    <section class="section main-section" aria-labelledby="main-title">
+      <div class="section-heading">
+        <h2 id="main-title">表情主图</h2>
+        <div class="main-controls" role="group" aria-label="主图背景">
+          <button type="button" class="button subtle" id="preserve-all" disabled>保留原背景</button>
+          <button type="button" class="button subtle" id="preview-all" disabled>批量抠图预览</button>
+        </div>
+      </div>
+      <div id="main-slot"></div>
+    </section>
+
+    <section class="section" aria-labelledby="album-title">
+      <div class="section-heading"><h2 id="album-title">专辑配图</h2></div>
+      <div class="role-grid column-three" id="album-slots"></div>
+    </section>
+
+    <div class="lower-grid">
+      <section class="section" aria-labelledby="reward-title">
+        <div class="section-heading"><h2 id="reward-title">赞赏图片</h2></div>
+        <div class="role-grid column-two" id="reward-slots"></div>
+      </section>
+      <section class="section" aria-labelledby="artist-title">
+        <div class="section-heading"><h2 id="artist-title">艺术家图片</h2></div>
+        <div class="role-grid column-two" id="artist-slots"></div>
+      </section>
+    </div>
+  </main>
+
+  <footer class="export-bar">
+    <div class="shell export-inner">
+      <div class="export-status" aria-live="polite">
+        <strong id="export-summary">尚未添加图片</strong>
+        <span id="export-hint">拖图或点击对应框选择文件。</span>
+      </div>
+      <div class="export-actions">
+        <button type="button" class="button secondary" id="export-ready" hidden>仅打包已就绪</button>
+        <button type="button" class="button primary" id="export-all" disabled>下载分类 ZIP <span aria-hidden="true">↓</span></button>
+      </div>
+    </div>
+  </footer>
+
+  <dialog id="editor" class="editor" aria-labelledby="editor-title">
+    <div class="editor-header">
+      <div>
+        <h2 id="editor-title"></h2>
+        <p id="editor-file"></p>
+      </div>
+      <button type="button" class="icon-button close-button" id="close-editor" aria-label="关闭预览">×</button>
+    </div>
+    <div class="editor-body">
+      <div class="compare" aria-label="原图和候选图对比">
+        <figure>
+          <figcaption><strong>原图</strong><span id="original-spec"></span></figcaption>
+          <div class="image-stage checkerboard">
+            <div class="original-surface" id="original-surface">
+              <img id="original-view" alt="原始素材" draggable="false">
+              <span class="selection-rect" id="selection-rect" aria-hidden="true" hidden></span>
+            </div>
+          </div>
+        </figure>
+        <figure>
+          <figcaption><strong>候选图</strong><span id="candidate-spec"></span></figcaption>
+          <div class="image-stage checkerboard" id="candidate-stage">
+            <img id="candidate-view" alt="处理候选图" hidden>
+            <span id="candidate-empty">生成预览后显示</span>
+          </div>
+        </figure>
+      </div>
+
+      <form id="edit-form" novalidate>
+        <fieldset id="edit-settings" class="settings">
+          <legend class="sr-only">图片处理设置</legend>
+          <label class="field">构图
+            <select id="fit">
+              <option value="contain">等比缩放、补边</option>
+              <option value="crop">等比缩放、居中裁切</option>
+            </select>
+          </label>
+          <label class="field">背景
+            <select id="background">
+              <option value="preserve">保留原背景或透明度</option>
+              <option value="solid">使用纯色画布</option>
+            </select>
+          </label>
+          <label class="field color-field" id="color-field" hidden>画布底色
+            <input type="color" id="color" value="#ffffff">
+          </label>
+          <label class="field">抠图
+            <select id="cutout-mode">
+              <option value="none">保持原图</option>
+              <option value="box">框选主体</option>
+              <option value="mask">使用灰度蒙版</option>
+            </select>
+          </label>
+          <label class="field">输出格式
+            <select id="format"></select>
+          </label>
+          <label class="check-field" id="lossy-control-label" hidden>
+            <input type="checkbox" id="allow-lossy"> 可以降低 JPEG 画质以达到体积限制
+          </label>
+          <div class="box-controls" id="box-controls" hidden>
+            <p>在原图上拖出主体选区，或输入原图像素坐标。</p>
+            <div class="box-fields">
+              <label>左 <input id="box-x" type="number" min="0" name="left"></label>
+              <label>上 <input id="box-y" type="number" min="0" name="top"></label>
+              <label>宽 <input id="box-w" type="number" min="1" name="width"></label>
+              <label>高 <input id="box-h" type="number" min="1" name="height"></label>
+            </div>
+          </div>
+          <div class="mask-controls" id="mask-controls" hidden>
+            <label class="field">上传与原图同尺寸的灰度蒙版 <input type="file" id="mask-file" accept="image/*,.png,.jpg,.jpeg"></label>
+            <p id="mask-name"></p>
+          </div>
+        </fieldset>
+      </form>
+      <div id="preview-status" class="preview-status" role="status"></div>
+    </div>
+    <div class="editor-actions">
+      <label class="check-field preview-backdrop">
+        <input type="checkbox" id="dark-background"> 深底检查透明边缘
+      </label>
+      <div>
+        <button type="submit" form="edit-form" class="button secondary" id="make-preview">生成预览</button>
+        <button type="button" class="button primary" id="approve-preview" disabled>采用此版本</button>
+      </div>
+    </div>
+  </dialog>
+</body>
+</html>

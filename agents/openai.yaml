@@ -1,3 +1,4 @@
 interface:
   display_name: "微信表情包规范化"
-  short_description: "整理微信表情专辑、赞赏图、艺术家头像和主页横幅"
+  short_description: "打开本机工作台，拖放整理微信表情素材、预览修改并分类打包"
+  default_prompt: "用 $wechat-sticker-prep 打开微信表情素材工作台。"
